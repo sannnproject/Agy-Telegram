@@ -1,0 +1,47 @@
+{
+  "models": [
+    {
+      "modelId": "gemini-4-hydrogen-high",
+      "name": "Gemini 4 Hydrogen (High)"
+    },
+    {
+      "modelId": "gemini-4-hydrogen-xhigh",
+      "name": "Gemini 4 Hydrogen (XHigh)"
+    },
+    {
+      "modelId": "gemini-4-hydrogen-medium",
+      "name": "Gemini 4 Hydrogen (Medium)"
+    },
+    {
+      "modelId": "gemini-4-hydrogen-low",
+      "name": "Gemini 4 Hydrogen (Low)"
+    }
+  ],
+  "current_model": "gemini-4-hydrogen-high",
+  "model_options": [
+    {
+      "value": "gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen"
+    }
+  ],
+  "current_thought": "high",
+  "thought_options": [
+    {
+      "value": "low",
+      "name": "Low"
+    },
+    {
+      "value": "medium",
+      "name": "Medium"
+    },
+    {
+      "value": "high",
+      "name": "High"
+    },
+    {
+      "value": "xhigh",
+      "name": "Extra"
+    }
+  ],
+  "synced_at": "2026-12-01T07:49:56.237700"
+}
