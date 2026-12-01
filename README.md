@@ -1,5 +1,3 @@
-# SANN AGENT | ANTIGRAVITY IN TELEGRAM 
-
 ### Remote AI Agent Control Through Telegram
 
 <p align="left">
