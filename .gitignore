@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+
+config.json
+
+storage/agents.json
+storage/model_cache.json
+storage/acp_capabilities.json
+storage/workspaces/
+storage/history/
+
+.env
+storage/github/
