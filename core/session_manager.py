@@ -1,35 +1,24 @@
 import asyncio
 import json
-
 from pathlib import Path
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-
-from core.acp_client import ACPClient
-from core.permission_manager import PermissionManager
+from core.agent_client import AgentClient
 
 
 class SessionManager:
-
     def __init__(self, bot):
         self.bot = bot
-
-        self.storage = Path("storage")
+        self.base_dir = Path(__file__).resolve().parent.parent
+        self.storage = self.base_dir / "storage"
         self.workspace_root = self.storage / "workspaces"
         self.agents_file = self.storage / "agents.json"
+        self.core_binary = self.base_dir / "bin" / "sann404-agent-core"
 
-        self.workspace_root.mkdir(
-            parents=True,
-            exist_ok=True
-        )
+        self.workspace_root.mkdir(parents=True, exist_ok=True)
+        self.agents_file.parent.mkdir(parents=True, exist_ok=True)
 
         self.agents = {}
         self.clients = {}
-
-        self.permission_manager = PermissionManager(
-            timeout=300
-        )
-
         self.lock = asyncio.Lock()
 
         self._load()
@@ -38,162 +27,114 @@ class SessionManager:
         if self.agents_file.exists():
             try:
                 self.agents = json.loads(
-                    self.agents_file.read_text()
+                    self.agents_file.read_text(encoding="utf-8")
                 )
             except (json.JSONDecodeError, OSError):
                 self.agents = {}
 
     def _save(self):
         temp_file = self.agents_file.with_suffix(".tmp")
-
         temp_file.write_text(
-            json.dumps(self.agents, indent=2)
+            json.dumps(self.agents, indent=2, ensure_ascii=False),
+            encoding="utf-8",
         )
-
         temp_file.replace(self.agents_file)
 
-    async def _send_permission_request(
-        self,
-        user_id,
-        request
-    ):
-        options = request.get("options", [])
-        tool_call = request.get("tool_call", {})
-
-        tool_name = (
-            tool_call.get("title")
-            or tool_call.get("name")
-            or tool_call.get("kind")
-            or "Agent Action"
+    def _build_agent(self, user_id, workspace, repository=None):
+        return AgentClient(
+            workspace=str(workspace),
+            core_binary=str(self.core_binary),
         )
 
-        keyboard = []
+    async def restore_agents(self):
+        restored = 0
 
-        for index, option in enumerate(options):
-            label = (
-                option.get("name")
-                or option.get("title")
-                or option.get("optionId")
-                or f"Allow Option {index + 1}"
-            )
+        async with self.lock:
+            for user_id, info in list(self.agents.items()):
+                if info.get("status") != "active":
+                    continue
 
-            keyboard.append([
-                InlineKeyboardButton(
-                    str(label)[:60],
-                    callback_data=(
-                        f"perm|{request['request_id']}|{index}"
+                workspace = Path(
+                    info.get("workspace", "")
+                ).expanduser().resolve()
+
+                if not workspace.is_dir():
+                    print(
+                        f"[RESTORE SKIP] Workspace tidak ditemukan: {user_id}"
                     )
-                )
-            ])
+                    continue
 
-        keyboard.append([
-            InlineKeyboardButton(
-                "Reject",
-                callback_data=(
-                    f"perm|{request['request_id']}|reject"
-                )
-            )
-        ])
-
-        details = json.dumps(
-            tool_call,
-            ensure_ascii=False,
-            indent=2
-        )
-
-        if len(details) > 2500:
-            details = details[:2500] + "\n..."
-
-        text = (
-            "SANN404 AGENT - PERMISSION REQUEST\n\n"
-            f"Action: {tool_name}\n"
-            f"Session: {request.get('session_id')}\n\n"
-            "Agent meminta izin untuk menjalankan tindakan.\n\n"
-            f"Details:\n{details}\n\n"
-            "Pilih tindakan persetujuan:"
-        )
-
-        await self.bot.send_message(
-            chat_id=int(user_id),
-            text=text,
-            reply_markup=InlineKeyboardMarkup(keyboard)
-        )
-
-    def _permission_handler(self, user_id):
-
-        async def permission_handler(params):
-
-            async def notify(request):
-                await self._send_permission_request(
+                client = self._build_agent(
                     user_id,
-                    request
+                    workspace,
+                    info.get("repository"),
                 )
 
-            return await self.permission_manager.request_permission(
-                user_id,
-                params,
-                on_request=notify
-            )
+                client.session_id = info.get("session_id")
 
-        return permission_handler
+                try:
+                    await client.start()
+                    await client.create_session()
+
+                    self.clients[user_id] = client
+                    info["engine"] = "antigravity-headless"
+                    self.agents[user_id] = info
+
+                    restored += 1
+                    print(f"[RESTORE OK] Agent {user_id}")
+
+                except Exception as error:
+                    await client.close()
+                    print(f"[RESTORE ERROR] {user_id}: {error}")
+
+            self._save()
+
+        print(f"[OK] Restored {restored} Headless agent(s)")
+        return restored
+
+    async def _create(self, user_id, workspace, repository=None):
+        client = self._build_agent(user_id, workspace, repository)
+
+        try:
+            await client.start()
+            session = await client.create_session()
+
+            agent_data = {
+                "user_id": user_id,
+                "session_id": session.get("conversation_id"),
+                "workspace": str(Path(workspace).resolve()),
+                "repository": repository,
+                "current_model": None,
+                "status": "active",
+                "engine": "antigravity-headless",
+            }
+
+            self.clients[user_id] = client
+            self.agents[user_id] = agent_data
+            self._save()
+
+            return agent_data
+
+        except Exception:
+            await client.close()
+            raise
 
     async def create_agent(self, user_id):
         user_id = str(user_id)
 
         async with self.lock:
+            old_client = self.clients.pop(user_id, None)
 
-            if user_id in self.clients:
-                return self.agents[user_id]
+            if old_client:
+                await old_client.close()
 
             workspace = self.workspace_root / user_id
+            workspace.mkdir(parents=True, exist_ok=True)
 
-            workspace.mkdir(
-                parents=True,
-                exist_ok=True
-            )
+            return await self._create(user_id, workspace)
 
-            client = ACPClient(
-                workspace=str(workspace),
-                permission_handler=self._permission_handler(
-                    user_id
-                )
-            )
-
-            try:
-                await client.start()
-
-                session = await client.create_session()
-
-                agent_data = {
-                    "user_id": user_id,
-                    "session_id": client.session_id,
-                    "workspace": str(workspace.resolve()),
-                    "repository": None,
-                    "current_model": session.get(
-                        "models", {}
-                    ).get("currentModelId"),
-                    "status": "active"
-                }
-
-                self.clients[user_id] = client
-                self.agents[user_id] = agent_data
-
-                self._save()
-
-                return agent_data
-
-            except Exception:
-                await client.close()
-                raise
-
-    async def open_workspace(
-        self,
-        user_id,
-        workspace,
-        repository
-    ):
+    async def open_workspace(self, user_id, workspace, repository):
         user_id = str(user_id)
-
         workspace = Path(workspace).resolve()
 
         allowed_root = (
@@ -201,64 +142,38 @@ class SessionManager:
         ).resolve()
 
         if not workspace.is_relative_to(allowed_root):
-            raise PermissionError(
-                "Workspace repository tidak valid."
-            )
+            raise PermissionError("Workspace repository tidak valid.")
 
         if not (workspace / ".git").is_dir():
-            raise ValueError(
-                "Direktori bukan repository Git."
-            )
+            raise ValueError("Direktori bukan repository Git.")
 
         async with self.lock:
-
-            old_client = self.clients.pop(
-                user_id,
-                None
-            )
+            old_client = self.clients.pop(user_id, None)
 
             if old_client:
                 await old_client.close()
 
-            client = ACPClient(
-                workspace=str(workspace),
-                permission_handler=self._permission_handler(
-                    user_id
-                )
+            return await self._create(
+                user_id,
+                workspace,
+                repository,
             )
-
-            try:
-                await client.start()
-
-                session = await client.create_session()
-
-                agent_data = {
-                    "user_id": user_id,
-                    "session_id": client.session_id,
-                    "workspace": str(workspace),
-                    "repository": repository,
-                    "current_model": session.get(
-                        "models", {}
-                    ).get("currentModelId"),
-                    "status": "active"
-                }
-
-                self.clients[user_id] = client
-                self.agents[user_id] = agent_data
-
-                self._save()
-
-                return agent_data
-
-            except Exception:
-                await client.close()
-                raise
 
     def get_agent(self, user_id):
         return self.clients.get(str(user_id))
 
     def get_agent_info(self, user_id):
-        return self.agents.get(str(user_id))
+        user_id = str(user_id)
+        info = self.agents.get(user_id)
+
+        if info:
+            client = self.clients.get(user_id)
+
+            if client and client.session_id:
+                info["session_id"] = client.session_id
+                self._save()
+
+        return info
 
     def list_agents(self):
         return list(self.agents.values())
@@ -267,11 +182,7 @@ class SessionManager:
         user_id = str(user_id)
 
         async with self.lock:
-
-            client = self.clients.pop(
-                user_id,
-                None
-            )
+            client = self.clients.pop(user_id, None)
 
             if client:
                 await client.close()
@@ -283,7 +194,12 @@ class SessionManager:
             return client is not None
 
     async def shutdown(self):
-        for client in list(self.clients.values()):
-            await client.close()
+        clients = list(self.clients.values())
+
+        for client in clients:
+            try:
+                await client.close()
+            except Exception as error:
+                print("[SHUTDOWN ERROR]", repr(error))
 
         self.clients.clear()
