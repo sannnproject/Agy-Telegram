@@ -25,7 +25,10 @@ class ACPClient:
         self.initialized = False
         self.on_update = None
         self.permission_handler = permission_handler
-        self.auto_approve_permissions = True
+
+        # Permission wajib melalui persetujuan Telegram.
+        self.auto_approve_permissions = False
+
         self.activity = "Menyiapkan agent..."
 
     def set_permission_handler(self, handler):
@@ -120,15 +123,10 @@ class ACPClient:
                     )
                     continue
 
+                # Notifikasi diproses berurutan agar teks jawaban
+                # tidak tertinggal dari respons prompt.
                 if "method" in message:
-                    task = asyncio.create_task(
-                        self._handle_server_message(message)
-                    )
-
-                    self.request_tasks.add(task)
-                    task.add_done_callback(
-                        self.request_tasks.discard
-                    )
+                    await self._handle_server_message(message)
                     continue
 
                 response_id = message.get("id")
@@ -169,54 +167,7 @@ class ACPClient:
 
             print("[ACP] Reader stopped.")
 
-    def _get_auto_permission(self, params):
-        options = params.get("options", [])
-
-        allowed = next(
-            (
-                option for option in options
-                if option.get("kind") == "allow_always"
-            ),
-            None
-        )
-
-        if allowed is None:
-            allowed = next(
-                (
-                    option for option in options
-                    if option.get("kind") == "allow_once"
-                ),
-                None
-            )
-
-        if allowed is None:
-            return {"outcome": "cancelled"}
-
-        tool_call = params.get("toolCall", {})
-
-        title = (
-            tool_call.get("title")
-            or tool_call.get("name")
-            or tool_call.get("kind")
-            or "Agent Action"
-        )
-
-        print(
-            f"[AUTO APPROVE] {title} "
-            f"({allowed.get('kind')})"
-        )
-
-        return {
-            "outcome": "selected",
-            "optionId": allowed["optionId"]
-        }
-
     def _log_notification(self, method, params):
-        """
-        Diagnostik struktur notifikasi ACP.
-        Tidak mencetak seluruh isi pesan atau kode repository.
-        """
-
         if method == "session/update":
             data = params.get("update", {})
 
@@ -288,20 +239,19 @@ class ACPClient:
         params = message.get("params", {})
 
         if method == "session/request_permission":
-            self.activity = "Memproses izin..."
+            self.activity = "Menunggu persetujuan Telegram..."
 
             try:
-                if self.auto_approve_permissions:
-                    permission_result = self._get_auto_permission(
-                        params
-                    )
-
-                elif self.permission_handler:
+                if self.permission_handler:
                     permission_result = await self.permission_handler(
                         params
                     )
-
                 else:
+                    print(
+                        "[ACP PERMISSION ERROR] "
+                        "Permission handler tidak tersedia."
+                    )
+
                     permission_result = {
                         "outcome": "cancelled"
                     }
@@ -349,10 +299,8 @@ class ACPClient:
 
             return
 
-        # Diagnostik semua notifikasi dari server.
         self._log_notification(method, params)
 
-        # Teruskan notifikasi ke handler Telegram.
         if "id" not in message and self.on_update:
             try:
                 result = self.on_update(method, params)
@@ -464,9 +412,6 @@ class ACPClient:
         )
 
     async def close(self):
-        for task in list(self.request_tasks):
-            task.cancel()
-
         self._fail_pending_requests(
             "ACP client dihentikan."
         )
