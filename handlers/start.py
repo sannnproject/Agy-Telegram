@@ -41,7 +41,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
         "SANN404 AGENT\n"
         "AI DEVELOPMENT CONTROL CENTER\n\n"
-        "Powered by Antigravity ACP\n\n"
+        "Powered by Antigravity Headless\n\n"
         "Status: Ready\n"
         "Organization: SANN404 FORUM GROUP\n\n"
         "Pilih tindakan untuk memulai."
@@ -73,11 +73,17 @@ async def new_agent(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         agent = await manager.create_agent(user_id)
 
+        session_id = agent.get("session_id") or (
+            "Belum dibuat (dibuat saat instruksi pertama)"
+        )
+        model = agent.get("current_model") or "Default Antigravity"
+
         await send_reply(
             update,
             "AGENT CREATED SUCCESSFULLY\n\n"
-            f"Session: {agent['session_id']}\n"
-            f"Model: {agent['current_model']}\n"
+            f"Engine: Antigravity Headless\n"
+            f"Session: {session_id}\n"
+            f"Model: {model}\n"
             f"Workspace: {agent['workspace']}\n\n"
             "Agent siap menerima instruksi."
         )
@@ -115,12 +121,18 @@ async def agent_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    session_id = info.get("session_id") or (
+        "Menunggu instruksi pertama"
+    )
+    model = info.get("current_model") or "Default Antigravity"
+
     await send_reply(
         update,
         "AGENT STATUS\n\n"
         "Status: Active\n"
-        f"Session: {info['session_id']}\n"
-        f"Model: {info['current_model']}\n"
+        "Engine: Antigravity Headless\n"
+        f"Session: {session_id}\n"
+        f"Model: {model}\n"
         f"Workspace: {info['workspace']}"
     )
 
