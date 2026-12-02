@@ -1,14 +1,17 @@
 .venv/
 __pycache__/
-*.pyc
-
-config.json
-
-storage/agents.json
-storage/model_cache.json
-storage/acp_capabilities.json
-storage/workspaces/
-storage/history/
+*.py[cod]
+*.backup
+*.backup2
 
 .env
-storage/github/
+.env.*
+config.json
+
+storage/
+bin/
+target/
+
+*.log
+*.zip
+.DS_Store
