@@ -53,6 +53,8 @@ async def post_init(application):
 
     application.bot_data["session_manager"] = manager
 
+    await manager.restore_agents()
+
     commands = [
         BotCommand("start", "Dashboard utama"),
         BotCommand("new", "Buat agent baru"),
@@ -66,7 +68,7 @@ async def post_init(application):
     await application.bot.set_my_commands(commands)
 
     print("[OK] Session Manager initialized")
-    print("[OK] Permission Manager initialized")
+    print("[OK] Headless Agent Core ready")
     print("[OK] Skill Manager initialized")
     print("[OK] GitHub Manager initialized")
     print("[OK] Telegram commands registered")
@@ -79,7 +81,7 @@ async def post_shutdown(application):
     if manager:
         await manager.shutdown()
 
-    print("[OK] All ACP sessions stopped")
+    print("[OK] All Headless agents stopped")
 
 
 async def help_command(update, context):
