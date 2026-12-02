@@ -222,8 +222,8 @@ flowchart TD
 1. **Clone repositori dan masuk ke direktori proyek:**
 
 ```bash
-git clone https://github.com/sanigantengbet-source/agent-rust.git
-cd agent-rust
+git clone https://github.com/sannnproject/Agy-Telegram.git
+cd Agy-Telegram
 ```
 
 2. **Buat virtual environment dan pasang dependensi Python:**
