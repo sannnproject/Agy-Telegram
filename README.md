@@ -1,469 +1,328 @@
-### Remote AI Agent Control Through Telegram
+# SANN404 AGENT
 
-<p align="left">
-  <img src="https://img.shields.io/badge/SANN404-AGENT-111827?style=for-the-badge" alt="SANN404 AGENT"/>
-  <img src="https://img.shields.io/badge/Open%20Source-Project-16A34A?style=for-the-badge&logo=github&logoColor=white" alt="Open Source"/>
-  <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python"/>
-  <img src="https://img.shields.io/badge/Telegram-Bot-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram"/>
-</p>
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![Rust](https://img.shields.io/badge/Rust-Edition%202021-E06D3B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Telegram Bot](https://img.shields.io/badge/python--telegram--bot-22.8-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://github.com/python-telegram-bot/python-telegram-bot)
+[![Tokio](https://img.shields.io/badge/Tokio-Async%20Runtime-000000?style=flat-square&logo=rust&logoColor=white)](https://tokio.rs/)
+[![Shell](https://img.shields.io/badge/Shell-POSIX%20%2F%20Bash-4EAA25?style=flat-square&logo=gnu-bash&logoColor=white)](#build-dan-instalasi)
+[![Architecture](https://img.shields.io/badge/Architecture-Hybrid%20Python%20%2B%20Rust-1F2937?style=flat-square)](#arsitektur-sistem)
+[![Open Source](https://img.shields.io/badge/Open%20Source-SANN404%20FORUM%20GROUP-3FB984?style=flat-square)](#)
 
-<p align="left">
-  <img src="https://img.shields.io/badge/Antigravity-CLI-4285F4?style=flat-square&logo=google&logoColor=white" alt="Antigravity"/>
-  <img src="https://img.shields.io/badge/Protocol-ACP-7C3AED?style=flat-square" alt="ACP"/>
-  <img src="https://img.shields.io/badge/GitHub-Integration-181717?style=flat-square&logo=github" alt="GitHub"/>
-  <img src="https://img.shields.io/badge/Storage-Local%20JSON-16A34A?style=flat-square&logo=json" alt="JSON"/>
-  <img src="https://img.shields.io/badge/Database-Not%20Required-22C55E?style=flat-square" alt="No Database"/>
-</p>
+**SANN404 AGENT** adalah sistem kontrol berbasis Telegram untuk menjalankan dan memantau **Antigravity Headless CLI** (`agy`) secara jarak jauh di dalam workspace terisolasi. Proyek ini menggabungkan antarmuka dan orkestrasi asinkron berbahasa **Python 3** dengan binary eksekutor berkinerja tinggi berbahasa **Rust (`sann404-agent-core`)** yang berkomunikasi melalui protokol **JSON / NDJSON** lewat `stdin` dan `stdout`.
 
 ---
 
-## Overview
+## Daftar Isi
 
-**SANN404 AGENT** adalah proyek Telegram AI Agent yang mengintegrasikan Antigravity CLI melalui Agent Client Protocol (ACP).
+- [Pembaruan Terbaru](#pembaruan-terbaru)
+- [Bahasa Pemrograman dan Teknologi](#bahasa-pemrograman-dan-teknologi)
+- [Arsitektur Sistem](#arsitektur-sistem)
+- [Fitur Utama dan Logika Implementasi](#fitur-utama-dan-logika-implementasi)
+- [Struktur Repositori](#struktur-repositori)
+- [Prasyarat](#prasyarat)
+- [Build dan Instalasi](#build-dan-instalasi)
+- [Konfigurasi](#konfigurasi)
+- [Daftar Perintah Telegram](#daftar-perintah-telegram)
+- [Pengujian](#pengujian)
+- [Catatan Keamanan](#catatan-keamanan)
 
-Proyek ini memungkinkan pengguna berinteraksi dengan AI coding agent secara langsung melalui Telegram. Agent dapat menerima instruksi, memahami workspace, menjalankan proses pengembangan, serta membantu mengelola repository GitHub.
+---
 
-SANN404 AGENT dirancang sebagai remote interface untuk Antigravity CLI, sehingga pengguna dapat mengakses kemampuan AI agent tanpa harus terus-menerus berinteraksi melalui terminal.
+## Pembaruan Terbaru
 
-Proyek ini menggunakan penyimpanan lokal berbasis file JSON tanpa membutuhkan database eksternal.
+Berdasarkan commit terbaru pada repositori (`c73ba0b` hingga `fe69ce4`), sistem telah berevolusi dari protokol ACP (*Agent Client Protocol*) ke arsitektur **Antigravity Headless + Rust Core**:
 
-## Features
+1. **Penambahan Binary Eksekutor Rust (`rust/agent-core/src/main.rs`):**
+   - Menyediakan binary native `sann404-agent-core` berbasis **Tokio** dan **Serde** untuk menerima payload JSON melalui `stdin`, memvalidasi direktori workspace dengan `canonicalize()`, menjalankan proses `agy -p --output-format stream-json`, dan meneruskan event secara real-time dalam format NDJSON ke `stdout`.
+2. **Penggantian Client Python ke `AgentClient` (`core/agent_client.py`):**
+   - Menggantikan komunikasi ACP lama dengan subprocess manager asinkron yang terhubung langsung ke `bin/sann404-agent-core` (atau path kustom lewat `SANN404_CORE`).
+   - Mendukung pelacakan aktivitas granular (`init`, `step_update` untuk `tool`, `agent_response`, `checkpoint`, `user_input`, hingga `result` dan `error`).
+3. **Otomatisasi Build Rilis Rust (`scripts/build.sh`):**
+   - Menambahkan skrip Bash dengan `set -euo pipefail` untuk mengompilasi binary release via `cargo build --release` dan memasangnya langsung ke `bin/sann404-agent-core` dengan izin `755`.
+4. **Penghentian Mode Permission Interaktif ACP (`handlers/permissions.py`):**
+   - Callback `perm|` kini mengembalikan pemberitahuan bahwa permission ACP sudah tidak digunakan karena eksekusi telah beralih ke **Headless mode**.
+5. **Integrasi `SessionManager` dengan Engine Headless (`core/session_manager.py`):**
+   - Setiap sesi aktif dicatat dengan `"engine": "antigravity-headless"`, mendukung pemulihan otomatis saat startup melalui `restore_agents()`, serta isolasi repository per user lewat `open_workspace()`.
 
-### AI Agent Integration
+---
 
-- Integrasi Antigravity CLI melalui ACP.
-- Komunikasi agent menggunakan JSON-RPC melalui STDIO.
-- Membuat dan mengelola sesi agent.
-- Menjalankan instruksi melalui Telegram.
-- Mendukung interaksi dengan workspace proyek.
-- Menerima pembaruan proses agent.
-- Menangani permintaan permission dari agent.
-- Mendukung pengiriman hasil pekerjaan melalui Telegram.
+## Bahasa Pemrograman dan Teknologi
 
-### Workspace Management
+| Bahasa / Format | Cakupan | Dependensi / Tooling Utama | Peran dalam Sistem |
+| :--- | :--- | :--- | :--- |
+| **Python 3** | 27 file `.py` (4.968 baris) | `python-telegram-bot==22.8`, `httpx==0.28.1`, `anyio==4.16.0`, `asyncio` | Bot Telegram, manajemen sesi & workspace, autentikasi & API GitHub, Skill Manager, formatter HTML, dan auto file delivery |
+| **Rust (Edition 2021)** | `rust/agent-core/` (`main.rs`, `Cargo.toml`, `Cargo.lock`) | `tokio` (`features = ["full"]`), `serde` (`derive`), `serde_json` | Binary `sann404-agent-core` untuk eksekusi headless CLI, parsing NDJSON real-time, pembacaan `stderr` terpisah, dan timeout guard |
+| **POSIX Shell / Bash** | `scripts/build.sh` & skrip dinamis di `core/git_manager.py` | `bash`, `sh`, `cargo`, `git` | Kompilasi rilis binary Rust ke `bin/` serta autentikasi `GIT_ASKPASS` sementara tanpa menanam token ke URL |
+| **JSON & Markdown** | `storage/*.json`, `SKILL.md` | JSON atomik, YAML frontmatter | Persistensi state agent (`agents.json`), cache model (`model_cache.json`), preferensi skill (`skill_selections.json`), token GitHub (`tokens.json`), dan definisi skill modular |
 
-- Membuat workspace untuk setiap pengguna.
-- Mengelola workspace agent.
-- Membuka workspace repository GitHub.
-- Menjalankan agent berdasarkan workspace aktif.
-- Memisahkan workspace antar pengguna.
+---
 
-### GitHub Integration
+## Arsitektur Sistem
 
-- Menghubungkan akun GitHub menggunakan Personal Access Token.
-- Menyimpan token secara lokal.
-- Menampilkan informasi akun GitHub.
-- Menampilkan daftar repository.
-- Mendukung pencarian repository.
-- Mendukung pagination daftar repository.
-- Clone repository ke penyimpanan lokal.
-- Membuka repository sebagai workspace AI Agent.
-- Menjalankan instruksi AI langsung pada repository yang dipilih.
+Seluruh instruksi mengalir melewati empat lapisan terisolasi dengan kontrol lock per pengguna dan batas waktu berlapis (*defense-in-depth timeout*).
 
-### Skills Management
+```mermaid
+flowchart TD
+    U[Telegram User] -->|Command / Chat| BOT[main.py - python-telegram-bot 22.8]
+    BOT -->|Whitelist & Routing| HD[handlers/*]
+    HD -->|Per-user asyncio.Lock & Skill Context| SM[core/session_manager.py]
+    SM -->|Kelola Sesi & Workspace| AC[core/agent_client.py]
+    AC -->|stdin: JSON Request| RC[bin/sann404-agent-core - Rust Tokio]
+    RC -->|Spawn Subprocess| CLI[agy -p --output-format stream-json]
+    CLI -->|NDJSON Events| RC
+    RC -->|stdout: init / step_update / result / error| AC
+    AC -->|on_update Callback| HD
+    HD -->|Live Spinner + HTML + File Delivery| U
+```
 
-- Melihat daftar skill yang tersedia.
-- Menginstal skill dari repository GitHub.
-- Mengelola skill yang telah terinstal.
-- Memilih beberapa skill sekaligus.
-- Menggunakan Auto Mode.
-- Menghapus pilihan skill aktif.
-- Mengintegrasikan konteks skill ke dalam instruksi agent.
+### Kontrak Komunikasi Python <-> Rust Core (`stdin` / `stdout`)
 
-### Telegram Interface
+**Input (`stdin` dari `core/agent_client.py` ke `sann404-agent-core`):**
 
-- Dashboard melalui perintah Telegram.
-- Navigasi menggunakan inline keyboard.
-- Status agent.
-- Pengelolaan sesi.
-- Pengelolaan permission.
-- Integrasi GitHub.
-- Pengelolaan skills.
-- Pengiriman file hasil pekerjaan.
+```json
+{
+  "prompt": "Instruksi pengguna (termasuk konteks skill jika aktif)",
+  "workspace": "/path/to/storage/workspaces/<user_id>",
+  "conversation_id": "opsional-id-sesi-sebelumnya",
+  "agy_path": "/path/atau/nama-binary/agy",
+  "timeout_seconds": 900
+}
+```
 
-## Technology Stack
+**Output (`stdout` NDJSON dari `sann404-agent-core` ke `core/agent_client.py`):**
 
-| Technology | Usage |
-|---|---|
-| Python | Core application |
-| python-telegram-bot | Telegram Bot API |
-| Antigravity CLI | AI coding agent |
-| Agent Client Protocol (ACP) | Komunikasi dengan AI agent |
-| JSON-RPC | Protocol komunikasi |
-| HTTPX | HTTP client |
-| Git | Repository management |
-| GitHub REST API | GitHub integration |
-| JSON | Local data storage |
+- `{"event": "init", "conversation_id": "..."}` — Menginisialisasi/menyimpan ID sesi agar instruksi berikutnya melanjutkan konteks yang sama (`--conversation <id>`).
+- `{"event": "step_update", "data": {...}}` — Mengalirkan progres `tool` (`state`, `step_index`, `tool_info`), `agent_response` (`text_delta`), `checkpoint`, atau `user_input`.
+- `{"event": "result", "result": {"status": "SUCCESS", "conversation_id": "...", "response": "..."}}` — Mengirim hasil final eksekusi.
+- `{"event": "error", "error": "..."}` — Melaporkan kegagalan validasi `stdin`, workspace tidak valid, error CLI, atau timeout.
 
-## Architecture
+**Mekanisme Timeout Guard Berlapis:**
+1. Antigravity CLI menerima argumen `--print-timeout <timeout_seconds>s` (default `900s`).
+2. Rust Core membungkus pembacaan proses CLI dengan `tokio::time::timeout(timeout_seconds + 15s)`.
+3. Python `AgentClient` membungkus komunikasi proses dengan `asyncio.wait_for(..., timeout=timeout_seconds + 30s)` dan melakukan `kill()` jika melewati batas.
 
-SANN404 AGENT menggunakan arsitektur modular untuk memisahkan komunikasi Telegram, pengelolaan agent, integrasi GitHub, dan penyimpanan data.
+---
 
-Alur komunikasi utama:
+## Fitur Utama dan Logika Implementasi
 
-1. Pengguna mengirim instruksi melalui Telegram.
-2. Telegram Bot menerima pesan.
-3. Handler memproses pesan dan menentukan agent aktif.
-4. Session Manager menghubungkan pengguna dengan ACP Client.
-5. ACP Client berkomunikasi dengan Antigravity CLI melalui STDIO.
-6. Antigravity menjalankan instruksi pada workspace aktif.
-7. Hasil dan pembaruan proses diteruskan kembali ke Telegram.
+### 1. Live Activity Dashboard dan Streaming Respons (`handlers/chat.py`, `core/agent_client.py`)
+- **Concurrency Guard Per User:** `CHAT_LOCKS` (`asyncio.Lock` per `user_id`) mencegah dua instruksi berjalan paralel pada sesi yang sama.
+- **Live Spinner Dashboard:** `loading_animation()` memperbarui pesan status setiap `0.8` detik menggunakan `SPINNER_FRAMES` melalui `safe_edit()` (aman terhadap error Telegram `Message is not modified`).
+- **Pelacakan Tool Granular:** `_handle_tool_step()` mencocokkan event tool berdasarkan `step_index` maupun status `running`, mengekstrak parameter penting (`CommandLine`, `AbsolutePath`, `file_path`, `directory`, `url`, `query`), menyimpan hingga `12` entri di `activity_log`, dan menampilkan `4` aktivitas terbaru ke dashboard Telegram (dibatasi `3900` karakter).
+- **Streaming Teks Parsial:** Chunk `agent_message_chunk` di-buffer ke `response_buffer` dan dikirim sebagai preview tiap interval minimal `1.0` detik.
+- **Konversi Markdown ke HTML & Pemecahan Pesan:** `markdown_to_html()` mengonversi blok kode (`<pre>`), inline code (`<code>`), tebal (`<b>`), miring (`<i>`), heading, dan daftar poin ke format HTML Telegram. Jika gagal karena tag HTML tidak valid, sistem otomatis melakukan fallback ke teks biasa. Pesan panjang dipecah dengan `split_text(limit=3500)`.
+- **Auto Follow-Up Guard:** Apabila agent selesai mengeksekusi tool namun tidak mengembalikan teks laporan (`answer` kosong), `chat_message()` otomatis mengirim prompt lanjutan agar agent menyusun laporan akhir tanpa mengulang eksekusi tool atau mengubah file lagi.
 
-### Project Structure
+### 2. Integrasi GitHub Aman (`handlers/github.py`, `core/github_auth.py`, `core/github_client.py`, `core/git_manager.py`)
+- **Private Chat Only:** Seluruh interaksi `/github` dan callback `gh:` ditolak di grup dan hanya diizinkan pada private chat Telegram.
+- **Manajemen Token PAT Classic (`ghp_`):**
+  - Saat user mengirim token, pesan asli langsung dihapus dari riwayat chat menggunakan `message.delete()`.
+  - Token diverifikasi ke GitHub API (`GET /user`) melalui `GitHubClient` (`httpx.AsyncClient`, API version `2022-11-28`, timeout `30s`) sebelum disimpan.
+  - Token disimpan ke `storage/github/tokens.json` lewat penulisan file sementara dengan `os.open(..., 0o600)` dan `os.chmod(0o600)` pada direktori `0o700`.
+- **Daftar & Pencarian Repository:** Mendukung paginasi `10` repo per halaman (`GET /user/repos` dengan `visibility=all`, afiliasi owner/collaborator/org member) serta pencarian via `GET /search/repositories`.
+- **Clone Aman via `GIT_ASKPASS` Ephemeral:**
+  - `GitManager.clone_repository()` membuat skrip shell sementara `.askpass_<user_id>.sh` (`chmod 0700`) yang membaca token dari variabel environment `SANN404_GITHUB_TOKEN` (dengan username `x-access-token`) dan menyetel `GIT_TERMINAL_PROMPT=0`.
+  - Token tidak pernah disisipkan ke URL remote (`https://github.com/<owner>/<repo>.git`), dan file `.askpass` selalu dihapus di blok `finally` setelah clone selesai atau gagal (timeout `900s`).
+  - Jika clone gagal, direktori tujuan yang setengah terbentuk dibersihkan otomatis.
+
+### 3. Isolasi Workspace dan Persistensi Sesi (`core/session_manager.py`, `core/workspace_manager.py`)
+- **Workspace Per User & Per Repo:**
+  - Workspace default: `storage/workspaces/<user_id>/`
+  - Workspace repository: `storage/workspaces/<user_id>/repositories/<owner>__<repo>/`
+- **Validasi Path Ketat:**
+  - `GitManager.get_repository_path()` memvalidasi nama `owner` dan `repository` dengan regex `^[A-Za-z0-9_.-]+$`, menolak `.` dan `..`, serta memastikan hasil `resolve()` berada di dalam direktori user (`is_relative_to()`).
+  - `SessionManager.open_workspace()` memverifikasi `is_relative_to(allowed_root)` dan keberadaan direktori `.git` sebelum mengaktifkan agent pada repository tersebut.
+  - `WorkspaceManager` menegakkan `is_relative_to()` pada seluruh operasi baca/tulis/daftar file dan menolak `symbolic link` pada operasi tulis dan hapus.
+- **Persistensi & Pemulihan Atomik:** State agent disimpan ke `storage/agents.json` menggunakan pola tulis `.tmp` lalu `replace()`. Saat bot dijalankan ulang, `post_init()` memanggil `SessionManager.restore_agents()` untuk menghidupkan kembali seluruh sesi berstatus `active`.
+
+### 4. Skill Manager Modular dan Installer GitHub (`handlers/skills.py`, `core/skill_installer.py`)
+- **Pemilihan Skill (`/skill`):**
+  - **AUTO Mode:** Menyisipkan blok instruksi `[SANN404 SKILL MODE: AUTO]` agar agent memilih skill global yang relevan secara otomatis dari `~/.gemini/config/skills/`.
+  - **MANUAL Mode:** Menampilkan daftar skill terinstal dengan paginasi `8` item per halaman (`PAGE_SIZE = 8`). Saat aktif, konten `SKILL.md` disisipkan ke prompt dalam blok `[SANN404 ACTIVE SKILLS]` dengan batas `40.000` karakter per skill (`MAX_SKILL_CHARS`) dan `80.000` karakter total (`MAX_TOTAL_CHARS`). Preferensi disimpan per user di `storage/skill_selections.json`.
+- **Auto-Install Skill via Chat:**
+  - Jika pesan user memuat tautan `https://github.com/...` dan kata kunci instalasi (`skill`, `skills`, `install`, `pasang`, `tambahkan`, `tambah skill`), `chat_message()` otomatis mengarahkan ke `handle_skill_install()`.
+  - `SkillInstaller.parse_github_url()` mendukung URL repositori root maupun URL folder spesifik (`/tree/<branch>/<subpath>`).
+  - Melakukan shallow clone (`git clone --depth 1`, timeout `180s`) ke direktori sementara, mencari `SKILL.md` hingga kedalaman `MAX_DEPTH = 6` (mengabaikan `.git`, `node_modules`, `dist`, `build`, `__pycache__`, `.next`).
+  - **Validasi Ketat:** Menolak symlink pada folder maupun file di dalam skill, mewajibkan YAML frontmatter `name` (`^[a-z0-9-]+$`, maks `64` karakter) dan `description`, membatasi ukuran `SKILL.md` maksimal `1 MB`, jumlah file maksimal `300` (`MAX_FILES`), serta ukuran total direktori skill maksimal `20 MB` (`MAX_SIZE`), sebelum memindahkannya secara atomik ke `~/.gemini/config/skills/<name>`.
+
+### 5. Auto File Delivery (`handlers/chat.py`)
+- Setelah agent selesai merespons, `send_generated_files()` memindai:
+  1. Tautan `file://...` dan path absolut di dalam teks jawaban agent (`extract_file_paths()`).
+  2. File `.zip` di dalam workspace yang dibuat atau dimodifikasi sejak tugas dimulai (`mtime >= started_at - 2s`), dengan mengabaikan direktori `.git`, `node_modules`, `.venv`, `__pycache__`, `.next`, dan `.cache`.
+- Seluruh kandidat file diverifikasi menggunakan `resolve(strict=True)` dan `relative_to(workspace)` agar file di luar workspace tidak pernah terkirim.
+- Pengiriman dibatasi maksimal `5` file per sesi dan maksimal ukuran `49 MB` per file sesuai batas Bot API Telegram.
+
+### 6. Kontrol Akses dan Whitelist (`main.py`, `handlers/start.py`)
+- Seluruh command handler, callback query handler (`perm|`, `sk:`, `gh:`, `new_agent`, `agent_status`, `stop_agent`), serta message handler (`github_message` pada `group=-1` dan `chat_message`) memeriksa `user.id in config["authorized_users"]`.
+
+---
+
+## Struktur Repositori
 
 ```text
-Agy-Telegram/
-│
-├── assets/
-│
+.
+├── main.py                              # Entrypoint bot Telegram, registrasi command & handler
+├── requirements.txt                     # Dependensi Python (python-telegram-bot, httpx, anyio)
+├── .gitignore                           # Mengabaikan .venv, config.json, storage/, bin/, target/
+├── scripts/
+│   └── build.sh                         # Skrip build cargo release -> bin/sann404-agent-core
+├── rust/
+│   └── agent-core/
+│       ├── Cargo.toml                   # Manifest Rust 2021 (tokio, serde, serde_json)
+│       ├── Cargo.lock                   # Lockfile dependensi Rust
+│       └── src/
+│           └── main.rs                  # Eksekutor Antigravity Headless CLI & streamer NDJSON
 ├── core/
-│   ├── __init__.py
-│   ├── acp_client.py
-│   ├── acp_client.py.backup
-│   ├── git_manager.py
-│   ├── github_auth.py
-│   ├── github_client.py
-│   ├── model_manager.py
-│   ├── permission_manager.py
-│   ├── session_manager.py
-│   ├── skill_installer.py
-│   └── workspace_manager.py
-│
+│   ├── agent_client.py                  # Wrapper async Python ke binary Rust Core
+│   ├── session_manager.py               # Manajemen sesi, persistensi agents.json, restore_agents
+│   ├── workspace_manager.py             # Operasi file workspace terisolasi + anti-symlink
+│   ├── git_manager.py                   # Validasi repo & git clone aman via GIT_ASKPASS
+│   ├── github_auth.py                   # Penyimpanan lokal PAT Classic (chmod 0600)
+│   ├── github_client.py                 # Client REST API GitHub asinkron berbasis httpx
+│   ├── skill_installer.py               # Parser URL, validasi ketat, & installer SKILL.md
+│   ├── model_manager.py                 # Cache metadata model (utilitas pendukung / legacy ACP)
+│   ├── permission_manager.py            # Manajemen approval future (legacy ACP)
+│   ├── acp_client.py                    # Client ACP lama (legacy, digantikan AgentClient)
+│   └── acp_client.py.backup             # Arsip cadangan client ACP lama
 ├── handlers/
-│   ├── __init__.py
-│   ├── chat.py
-│   ├── github.py
-│   ├── permissions.py
-│   ├── skills.py
-│   └── start.py
-│
+│   ├── start.py                         # /start, /new, /status, /stop & helper authorized()
+│   ├── chat.py                          # Pemrosesan chat, spinner live, HTML, auto-followup, file delivery
+│   ├── github.py                        # Dashboard /github, callback gh:*, & input handler group=-1
+│   ├── skills.py                        # Manager /skill (AUTO/MANUAL) & builder konteks prompt
+│   └── permissions.py                   # Penangan callback perm| (menandakan ACP nonaktif)
 ├── keyboards/
-│   ├── __init__.py
-│   └── main_menu.py
-│
+│   └── main_menu.py                     # Inline keyboard utama (New Agent, Agent Status, Stop Agent)
 ├── storage/
-│   ├── acp_capabilities.json
-│   ├── agents.json
-│   ├── github/
-│   ├── history/
-│   ├── model_cache.json
-│   ├── skill_selections.json
-│   └── workspaces/
-│
-├── utils/
-│
-├── inspect_acp.py
-├── main.py
-├── requirements.txt
-├── test_acp.py
-├── test_client.py
-├── test_permission_integration.py
-├── test_permissions.py
-├── test_sessions.py
-├── test_workspace.py
-│
-├── config.json
-└── .gitignore
+│   ├── acp_capabilities.json            # Cache kapabilitas ACP (legacy)
+│   ├── model_cache.json                 # Cache daftar model
+│   └── skill_selections.json            # Preferensi mode & skill terpilih per user
+├── inspect_acp.py                       # Utilitas inspeksi ACP lama
+├── test_acp.py                          # Uji coba ACP lama
+├── test_client.py                       # Uji coba koneksi ACPClient
+├── test_permission_integration.py       # Uji coba integrasi PermissionManager
+├── test_permissions.py                  # Uji coba unit PermissionManager
+├── test_sessions.py                     # Uji coba SessionManager
+└── test_workspace.py                    # Uji coba WorkspaceManager & proteksi path traversal
 ```
 
-### Directory Description
+---
 
-| Directory / File | Description |
-|---|---|
-| `assets/` | Menyimpan aset proyek. |
-| `core/` | Modul utama dan business logic aplikasi. |
-| `handlers/` | Handler untuk pesan, command, dan callback Telegram. |
-| `keyboards/` | Komponen inline keyboard Telegram. |
-| `storage/` | Penyimpanan data lokal aplikasi. |
-| `storage/github/` | Penyimpanan autentikasi GitHub secara lokal. |
-| `storage/history/` | Penyimpanan data riwayat. |
-| `storage/workspaces/` | Workspace dan repository pengguna. |
-| `utils/` | Fungsi utilitas aplikasi. |
-| `main.py` | Entry point aplikasi. |
-| `config.json` | Konfigurasi aplikasi. |
-| `requirements.txt` | Daftar dependensi Python. |
-| `inspect_acp.py` | Utilitas inspeksi ACP. |
-| `test_*.py` | File pengujian komponen aplikasi. |
+## Prasyarat
 
-## Installation
+- **Python** `3.10` atau lebih baru
+- **Rust & Cargo** (`rustc` dan `cargo`, Edition 2021)
+- **Git** CLI terpasang di `PATH`
+- **Antigravity CLI (`agy`)** terpasang dan terautentikasi di sistem host
+- **Token Bot Telegram** dari `@BotFather` dan daftar Telegram User ID yang diizinkan
 
-### Requirements
+---
 
-Pastikan lingkungan sudah memiliki:
+## Build dan Instalasi
 
-- Python 3.10 atau lebih baru.
-- Git.
-- Antigravity CLI.
-- Akun Google yang dapat digunakan untuk autentikasi Antigravity.
-- Telegram Bot Token.
-- GitHub Personal Access Token untuk fitur GitHub.
-
-### 1. Clone Repository
+1. **Clone repositori dan masuk ke direktori proyek:**
 
 ```bash
-git clone https://github.com/sannnproject/Agy-Telegram.git
-
-cd Agy-Telegram
+git clone https://github.com/sanigantengbet-source/agent-rust.git
+cd agent-rust
 ```
 
-### 2. Create Virtual Environment
+2. **Buat virtual environment dan pasang dependensi Python:**
 
 ```bash
-python -m venv .venv
-```
-
-Aktifkan virtual environment:
-
-Linux:
-
-```bash
+python3 -m venv .venv
 source .venv/bin/activate
-```
-
-### 3. Install Dependencies
-
-```bash
 pip install -r requirements.txt
 ```
 
-### 4. Install Antigravity CLI
-
-Pastikan Antigravity CLI sudah terinstal dan dapat dijalankan melalui terminal.
-
-Periksa instalasi:
+3. **Kompilasi Rust Core Binary:**
 
 ```bash
-agy --version
+chmod +x scripts/build.sh
+./scripts/build.sh
 ```
 
-Pastikan perintah ACP tersedia:
+Perintah di atas akan menjalankan `cargo build --release` pada `rust/agent-core` dan menyalin binary ke `bin/sann404-agent-core` dengan izin eksekusi `755`.
+
+---
+
+## Konfigurasi
+
+File `config.json` di root proyek diabaikan oleh `.gitignore`. Buat file `config.json` dengan struktur berikut sebelum menjalankan bot:
+
+```json
+{
+  "bot_token": "MASUKKAN_TOKEN_BOT_TELEGRAM_DI_SINI",
+  "authorized_users": [
+    123456789
+  ]
+}
+```
+
+| Kunci / Env Variable | Wajib | Default | Keterangan |
+| :--- | :--- | :--- | :--- |
+| `config.json -> bot_token` | Ya | - | Token bot Telegram dari `@BotFather` (aplikasi menolak jalan jika masih bernilai placeholder) |
+| `config.json -> authorized_users` | Ya | - | Array berisi integer Telegram User ID yang berhak mengakses bot |
+| `SANN404_CORE` (env) | Tidak | `bin/sann404-agent-core` | Override path binary `sann404-agent-core` yang dijalankan oleh `AgentClient` |
+| `AGY_BIN` (env) | Tidak | `agy` | Override nama atau path lengkap executable Antigravity CLI |
+
+### Menjalankan Bot
 
 ```bash
-agy acp --stdio
+source .venv/bin/activate
+python3 main.py
 ```
 
-### 5. Authenticate Antigravity
-
-Jalankan proses login:
-
-```bash
-agy acp --login
-```
-
-Ikuti instruksi autentikasi yang ditampilkan di terminal sampai proses login berhasil.
-
-Pastikan akun sudah terautentikasi sebelum menjalankan bot.
-
-### 6. Configure Application
-
-Buka konfigurasi:
-
-```bash
-nano config.json
-```
-
-Sesuaikan konfigurasi aplikasi dengan lingkungan dan kredensial Telegram yang digunakan.
-
-Jangan membagikan Telegram Bot Token atau kredensial autentikasi kepada orang lain.
-
-### 7. Run Application
-
-```bash
-python main.py
-```
-
-Jika seluruh konfigurasi sudah benar, Telegram Bot akan mulai berjalan.
-
-## Telegram Commands
-
-Berikut daftar perintah yang tersedia:
-
-| Command | Description |
-|---|---|
-| `/start` | Memulai bot dan menampilkan menu utama. |
-| `/help` | Menampilkan informasi bantuan. |
-| `/new` | Membuat sesi agent baru. |
-| `/status` | Menampilkan status agent aktif. |
-| `/stop` | Menghentikan sesi agent aktif. |
-| `/github` | Membuka dashboard integrasi GitHub. |
-| `/skill` | Mengelola dan memilih skills agent. |
-
-Selain menggunakan command, pengguna dapat berinteraksi dengan agent melalui pesan Telegram biasa.
-
-## GitHub Integration
-
-SANN404 AGENT menyediakan integrasi GitHub agar pengguna dapat mengakses repository dan menjadikannya workspace AI Agent.
-
-### How It Works
-
-1. Jalankan `/github` melalui Telegram.
-2. Pilih menu untuk menghubungkan akun GitHub.
-3. Masukkan GitHub Personal Access Token.
-4. Bot melakukan validasi token melalui GitHub API.
-5. Setelah terhubung, pengguna dapat melihat daftar repository.
-6. Pilih repository yang ingin digunakan.
-7. Jalankan proses Clone & Open AI Agent.
-8. Repository akan di-clone ke workspace lokal.
-9. Agent dapat menerima instruksi berdasarkan repository tersebut.
-
-### Personal Access Token
-
-Integrasi GitHub menggunakan Personal Access Token untuk mengakses GitHub API dan melakukan proses clone repository.
-
-Pastikan token memiliki permission yang sesuai dengan aktivitas yang ingin dilakukan.
-
-Token disimpan secara lokal dan tidak seharusnya dimasukkan ke repository publik.
-
-**Security Notice:** Jangan pernah membagikan Personal Access Token kepada pihak lain. Gunakan token dengan hak akses minimum yang diperlukan.
-
-## Skills Management
-
-SANN404 AGENT mendukung sistem skills untuk memperluas kemampuan dan konteks AI Agent.
-
-Skills dapat diinstal dari repository GitHub yang menyediakan file `SKILL.md`.
-
-### Available Capabilities
-
-- Melihat skills yang tersedia.
-- Menginstal skills.
-- Memilih skills untuk sesi agent.
-- Mengaktifkan beberapa skills sekaligus.
-- Menggunakan Auto Mode.
-- Menghapus pilihan skills aktif.
-
-Skill yang dipilih akan ditambahkan ke konteks instruksi sebelum dikirimkan kepada AI Agent.
-
-Lokasi instalasi skills mengikuti direktori konfigurasi skills Antigravity pada lingkungan pengguna.
-
-## Local Storage
-
-SANN404 AGENT menggunakan penyimpanan lokal berbasis file JSON.
-
-Tidak diperlukan database eksternal seperti PostgreSQL, MySQL, atau MongoDB.
-
-Data aplikasi disimpan di dalam direktori `storage/`.
-
-Beberapa data yang dikelola secara lokal meliputi:
-
-- Informasi sesi agent.
-- Konfigurasi kemampuan ACP.
-- Cache model.
-- Pilihan skills.
-- Informasi autentikasi GitHub.
-- Workspace repository.
-- Data riwayat.
-
-Penyimpanan lokal membuat aplikasi dapat berjalan tanpa ketergantungan pada layanan database eksternal.
-
-**Important:** Data autentikasi, workspace, dan riwayat pengguna merupakan data runtime. Jangan memasukkan data pribadi atau kredensial ke dalam repository publik.
-
-## Security
-
-Keamanan merupakan bagian penting dari penggunaan SANN404 AGENT.
-
-Beberapa hal yang perlu diperhatikan:
-
-- Jangan membagikan Telegram Bot Token.
-- Jangan membagikan GitHub Personal Access Token.
-- Jangan mengunggah file konfigurasi yang berisi kredensial.
-- Jangan mengunggah data autentikasi dari direktori storage.
-- Batasi permission token GitHub sesuai kebutuhan.
-- Gunakan repository dan workspace yang memang memiliki izin akses.
-- Periksa perintah yang dijalankan agent sebelum memberikan persetujuan.
-- Hindari memberikan akses terhadap direktori sensitif yang tidak diperlukan.
-
-Data token GitHub disimpan secara lokal dengan pembatasan permission file pada sistem yang mendukungnya.
-
-Namun, penyimpanan lokal bukan berarti token terenkripsi. Keamanan tetap bergantung pada keamanan perangkat dan lingkungan tempat aplikasi dijalankan.
-
-## Testing
-
-Proyek menyediakan beberapa file pengujian untuk membantu memeriksa komponen aplikasi.
-
-Daftar pengujian:
+Saat inisialisasi berhasil, log terminal akan menampilkan:
 
 ```text
-test_acp.py
-test_client.py
-test_permission_integration.py
-test_permissions.py
-test_sessions.py
-test_workspace.py
+[OK] Session Manager initialized
+[OK] Headless Agent Core ready
+[OK] Skill Manager initialized
+[OK] GitHub Manager initialized
+[OK] Telegram commands registered
+[OK] SANN404 AGENT started
 ```
 
-Jalankan pengujian menggunakan:
+---
+
+## Daftar Perintah Telegram
+
+| Perintah | Deskripsi | Catatan |
+| :--- | :--- | :--- |
+| `/start` | Menampilkan dashboard utama dan inline keyboard kontrol | Memerlukan user ID di `authorized_users` |
+| `/new` | Membuat atau me-reset agent baru pada workspace isolasi user | Menutup client lama jika masih aktif |
+| `/github` | Membuka dashboard GitHub, login PAT, daftar/cari repo, dan clone | Hanya dapat digunakan di private chat |
+| `/skill` | Membuka Skill Manager (`AUTO MODE` / `MANUAL` dengan paginasi) | Membaca skill dari `~/.gemini/config/skills` |
+| `/status` | Menampilkan status agent, ID sesi, model, dan path workspace | Menampilkan pesan bila belum ada agent aktif |
+| `/stop` | Menghentikan proses agent aktif dan menandai status `stopped` | Tidak menghapus file di dalam workspace |
+| `/help` | Menampilkan daftar perintah yang tersedia | - |
+
+Selain slash command di atas:
+- Mengirim **pesan teks biasa** akan langsung diteruskan ke agent aktif (atau otomatis memicu instalasi skill bila berisi link GitHub dan kata kunci instalasi skill).
+
+---
+
+## Pengujian
+
+Repositori menyediakan skrip pengujian mandiri di root proyek:
+
+| Skrip | Fokus Pengujian | Catatan |
+| :--- | :--- | :--- |
+| `test_workspace.py` | Pembuatan direktori, baca/tulis file, dan penolakan path traversal (`../../config.json`) | Berjalan lokal tanpa koneksi Telegram |
+| `test_permissions.py` | Simulasi approval/timeout `PermissionManager` | Menguji modul permission legacy ACP |
+| `test_sessions.py` | Pembuatan dan listing sesi pada `SessionManager` | Memanggil `SessionManager()` (memerlukan `bot` argumen bila disesuaikan dengan signature terbaru `SessionManager(bot)`) |
+| `test_client.py` / `test_acp.py` / `test_permission_integration.py` | Pengujian alur `ACPClient` | Untuk verifikasi modul ACP legacy |
+
+Jalankan pengujian workspace yang berdiri sendiri dengan:
 
 ```bash
-python -m unittest discover
+python3 test_workspace.py
 ```
 
-Untuk memeriksa sintaks file Python:
+---
 
-```bash
-python -m compileall core handlers keyboards utils
-```
+## Catatan Keamanan
 
-## Development Status
-
-SANN404 AGENT masih dalam tahap pengembangan.
-
-Fitur yang telah dikembangkan mencakup:
-
-- Integrasi Telegram Bot.
-- Integrasi Antigravity CLI melalui ACP.
-- Manajemen sesi agent.
-- Workspace management.
-- Permission handling.
-- GitHub authentication.
-- GitHub repository browsing.
-- Repository cloning.
-- Skills management.
-- Local JSON storage.
-
-Pengembangan selanjutnya dapat mencakup peningkatan stabilitas ACP, pengelolaan repository, pengalaman pengguna, serta penambahan kemampuan agent.
-
-## Contributing
-
-Kontribusi terbuka untuk pengembangan SANN404 AGENT.
-
-Jika ingin berkontribusi:
-
-1. Fork repository ini.
-2. Buat branch baru.
-3. Lakukan perubahan sesuai kebutuhan.
-4. Pastikan perubahan tidak merusak fitur yang sudah tersedia.
-5. Jalankan pengujian.
-6. Kirim Pull Request dengan deskripsi perubahan yang jelas.
-
-Repository:
-
-https://github.com/sannnproject/Agy-Telegram
-
-Untuk melaporkan bug atau memberikan saran pengembangan, silakan gunakan GitHub Issues.
-
-## Disclaimer
-
-SANN404 AGENT merupakan proyek independen dan bukan produk resmi Google, Antigravity, Telegram, maupun GitHub.
-
-Antigravity CLI, Telegram Bot API, dan GitHub API merupakan layanan pihak ketiga yang memiliki ketentuan penggunaan masing-masing.
-
-Pengguna bertanggung jawab atas penggunaan kredensial, permission, repository, workspace, dan perintah yang dijalankan melalui AI Agent.
-
-Pastikan penggunaan proyek tetap mengikuti ketentuan layanan masing-masing platform.
-
-## Credits
-
-**Created and developed by SANN404 FORUM GROUP.**
-
-Project Repository:
-
-https://github.com/sannnproject/Agy-Telegram
-
-<p align="center">
-  <strong>SANN404 AGENT</strong><br>
-  AI Coding Agent. Telegram Interface. Local Control.
-</p>
-
-<p align="center">
-  POWERED BY SANN404 FORUM GROUP
-</p>
+- **Jangan pernah membagikan `config.json` atau isi `storage/github/tokens.json`** ke repositori publik.
+- Pastikan direktori `~/.gemini/config/skills` tidak berisi symbolic link dari sumber tidak tepercaya; `SkillInstaller` secara default menolak seluruh folder/file yang mengandung symlink.
+- Pastikan bot dijalankan di lingkungan dengan hak akses sistem yang sesuai dengan tingkat kepercayaan pengguna di dalam `authorized_users`, karena Antigravity Headless CLI mengeksekusi perintah langsung di dalam direktori workspace yang ditugaskan.
