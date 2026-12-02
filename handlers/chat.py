@@ -1,4 +1,5 @@
 import asyncio
+import html
 import re
 import time
 
@@ -38,6 +39,15 @@ GITHUB_PATTERN = re.compile(
     re.IGNORECASE
 )
 
+EXCLUDED_DIRECTORIES = {
+    ".git",
+    "node_modules",
+    ".venv",
+    "__pycache__",
+    ".next",
+    ".cache",
+}
+
 
 def split_text(text, limit=3500):
     parts = []
@@ -66,46 +76,156 @@ def split_text(text, limit=3500):
     return parts or ["Tidak ada laporan."]
 
 
-async def safe_edit(message, text):
+
+def markdown_to_html(text):
+    """Konversi Markdown umum ke HTML yang didukung Telegram."""
+    if not text:
+        return "Tidak ada laporan."
+
+    chunks = re.split(r"(```[\s\S]*?```)", text)
+    rendered = []
+
+    for chunk in chunks:
+        if chunk.startswith("```") and chunk.endswith("```"):
+            body = chunk[3:-3]
+            body = re.sub(r"^[a-zA-Z0-9_+-]+\n", "", body, count=1)
+            rendered.append("<pre>" + html.escape(body.strip("\n")) + "</pre>")
+            continue
+
+        escaped = html.escape(chunk)
+
+        # Inline code diproses sebelum bold/italic.
+        escaped = re.sub(
+            r"`([^`\n]+)`",
+            lambda m: "<code>" + m.group(1) + "</code>",
+            escaped,
+        )
+        escaped = re.sub(
+            r"\*\*(.+?)\*\*",
+            r"<b>\1</b>",
+            escaped,
+            flags=re.DOTALL,
+        )
+        escaped = re.sub(
+            r"(?<!\*)\*([^*\n]+)\*(?!\*)",
+            r"<i>\1</i>",
+            escaped,
+        )
+
+        lines = []
+        for line in escaped.splitlines():
+            heading = re.match(r"^\s{0,3}#{1,6}\s+(.+)$", line)
+            bullet = re.match(r"^\s*[-*+]\s+(.+)$", line)
+            numbered = re.match(r"^\s*(\d+)[.)]\s+(.+)$", line)
+
+            if heading:
+                lines.append("<b>" + heading.group(1) + "</b>")
+            elif bullet:
+                lines.append("• " + bullet.group(1))
+            elif numbered:
+                lines.append(numbered.group(1) + ". " + numbered.group(2))
+            else:
+                lines.append(line)
+
+        rendered.append("\n".join(lines))
+
+    result = "\n".join(part for part in rendered if part)
+    return result or "Tidak ada laporan."
+
+
+async def safe_edit(message, text, **kwargs):
     try:
-        await message.edit_text(text)
+        await message.edit_text(text, **kwargs)
         return True
 
     except BadRequest as error:
         if "Message is not modified" in str(error):
             return False
-
         raise
 
 
-async def send_long_message(message, text):
+async def send_long_message(message, text, parse_mode=None):
     for part in split_text(text):
-        await message.reply_text(part)
+        await message.reply_text(part, parse_mode=parse_mode)
+
+
+def build_activity_dashboard(client, frame, elapsed):
+    entries = getattr(client, "activity_log", [])[-4:]
+
+    lines = [
+        f"{frame} <b>SANN404 AGENT</b>",
+        "",
+        f"<b>Status:</b> {html.escape(str(client.activity))}",
+        f"<b>Durasi:</b> {elapsed}s",
+    ]
+
+    if entries:
+        lines.extend(["", "<b>AKTIVITAS AGENT</b>"])
+
+        for item in entries:
+            status = item.get("status", "running")
+            icon = {
+                "running": "⏳",
+                "completed": "✓",
+                "failed": "✕",
+                "done": "✓",
+            }.get(status, "·")
+
+            title = html.escape(str(item.get("title") or item.get("tool") or "Aktivitas"))
+            lines.append(f"{icon} <b>{title}</b>")
+
+            detail = item.get("detail")
+            if detail:
+                detail = str(detail)
+                if len(detail) > 450:
+                    detail = detail[:450] + "..."
+                lines.append("<pre>" + html.escape(detail) + "</pre>")
+
+            error = item.get("error")
+            output = item.get("output")
+
+            if error:
+                output_text = str(error)
+                label = "Error"
+            elif output:
+                output_text = str(output)
+                label = "Output"
+            else:
+                output_text = ""
+                label = ""
+
+            if output_text:
+                if len(output_text) > 650:
+                    output_text = output_text[:650] + "\n... (dipotong)"
+                lines.append(f"<b>{label}:</b>")
+                lines.append("<pre>" + html.escape(output_text) + "</pre>")
+
+    lines.extend([
+        "",
+        "<i>Memantau aktivitas Antigravity secara realtime...</i>",
+    ])
+
+    dashboard = "\n".join(lines)
+
+    # Jaga batas Telegram.
+    if len(dashboard) > 3900:
+        dashboard = dashboard[:3850] + "\n..."
+
+    return dashboard
 
 
 async def loading_animation(message, client, finished):
     index = 0
+    started = time.monotonic()
 
     while not finished.is_set():
-        frame = SPINNER_FRAMES[
-            index % len(SPINNER_FRAMES)
-        ]
+        frame = SPINNER_FRAMES[index % len(SPINNER_FRAMES)]
+        elapsed = int(time.monotonic() - started)
 
-        activity = getattr(
-            client,
-            "activity",
-            "Sedang bekerja..."
-        )
-
-        text = (
-            f"{frame} SANN404 AGENT\n\n"
-            f"{activity}\n\n"
-            "Mohon tunggu, proses masih berjalan."
-        )
+        text = build_activity_dashboard(client, frame, elapsed)
 
         try:
-            await safe_edit(message, text)
-
+            await safe_edit(message, text, parse_mode="HTML")
         except Exception as error:
             print("[LOADING ERROR]", repr(error))
 
@@ -188,15 +308,91 @@ def extract_file_paths(text, workspace):
     return results[:5]
 
 
+def find_recent_zip_files(workspace, started_at):
+    """
+    Mendeteksi ZIP yang dibuat atau dimodifikasi
+    selama pekerjaan agent berlangsung.
+
+    Pencarian dibatasi di dalam workspace.
+    """
+
+    workspace = Path(workspace).resolve()
+    results = []
+
+    if not workspace.is_dir():
+        return results
+
+    for current_root, directories, filenames in __import__(
+        "os"
+    ).walk(workspace):
+        directories[:] = [
+            name for name in directories
+            if name not in EXCLUDED_DIRECTORIES
+        ]
+
+        for filename in filenames:
+            if not filename.lower().endswith(".zip"):
+                continue
+
+            path = Path(current_root) / filename
+
+            try:
+                resolved = path.resolve(strict=True)
+                resolved.relative_to(workspace)
+
+                if not resolved.is_file():
+                    continue
+
+                if resolved.stat().st_mtime < started_at - 2:
+                    continue
+
+                results.append(resolved)
+
+            except (OSError, ValueError):
+                continue
+
+    results.sort(
+        key=lambda item: item.stat().st_mtime,
+        reverse=True
+    )
+
+    return results[:5]
+
+
 async def send_generated_files(
     update,
     context,
     answer,
-    workspace
+    workspace,
+    started_at=None
 ):
+    """
+    Mengirim file berdasarkan path dari jawaban agent
+    dan ZIP baru yang dibuat selama pekerjaan.
+    """
+
     files = extract_file_paths(answer, workspace)
 
+    if started_at is not None:
+        recent_zips = find_recent_zip_files(
+            workspace,
+            started_at
+        )
+
+        for path in recent_zips:
+            if path not in files:
+                files.append(path)
+
+    files = files[:5]
+
+    sent_files = set()
+
     for path in files:
+        if path in sent_files:
+            continue
+
+        sent_files.add(path)
+
         try:
             if path.stat().st_size > 49 * 1024 * 1024:
                 await update.effective_message.reply_text(
@@ -337,6 +533,9 @@ async def chat_message(
 
     message_text = update.message.text
 
+    if not message_text:
+        return
+
     # Instalasi skill dari GitHub.
     if is_skill_install_request(message_text):
         await handle_skill_install(
@@ -390,7 +589,27 @@ async def chat_message(
                 return
 
             data = params.get("update", {})
+
+            if not isinstance(data, dict):
+                return
+
             update_type = data.get("sessionUpdate")
+
+            if update_type == "agent_activity":
+                activity = data.get("activity") or {}
+                if isinstance(activity, dict):
+                    client.activity = (
+                        activity.get("title")
+                        or activity.get("tool")
+                        or "Memproses aktivitas agent..."
+                    )
+                    print(
+                        "[AGENT ACTIVITY]",
+                        activity.get("tool") or activity.get("title"),
+                        activity.get("status"),
+                    )
+                return
+
 
             if update_type == "tool_call":
                 title = data.get(
@@ -400,7 +619,7 @@ async def chat_message(
 
                 client.activity = title
 
-                print("[ACP TOOL]", title)
+                print("[AGENT TOOL]", title)
                 return
 
             if update_type == "tool_call_update":
@@ -427,12 +646,18 @@ async def chat_message(
             if update_type != "agent_message_chunk":
                 return
 
-            chunk = data.get(
-                "content",
-                {}
-            ).get("text", "")
+            content = data.get("content", {})
 
-            if not chunk:
+            if isinstance(content, dict):
+                chunk = content.get("text", "")
+
+            elif isinstance(content, str):
+                chunk = content
+
+            else:
+                chunk = ""
+
+            if not isinstance(chunk, str) or not chunk:
                 return
 
             response_buffer.append(chunk)
@@ -467,13 +692,14 @@ async def chat_message(
             )
         )
 
+        started_at = time.time()
+
         try:
             # Ambil skill yang dipilih dari Skill Manager.
             skill_context = build_skill_prompt(
                 int(user_id)
             )
 
-            # Gabungkan instruksi skill dengan permintaan user.
             if skill_context:
                 full_prompt = (
                     f"{skill_context}\n\n"
@@ -490,28 +716,89 @@ async def chat_message(
             else:
                 full_prompt = message_text
 
-            # Kirim prompt lengkap ke Antigravity ACP.
-            await client.prompt(full_prompt)
+            # Prompt pertama.
+            prompt_result = await client.prompt(full_prompt)
 
-            answer = "".join(
-                response_buffer
-            ).strip()
+            answer = (
+                prompt_result.strip()
+                if isinstance(prompt_result, str)
+                else ""
+            )
 
             if not answer:
+                answer = "".join(response_buffer).strip()
+
+            # Jika agent selesai menggunakan tool tetapi tidak
+            # mengirim jawaban, minta laporan lanjutan.
+            if not answer:
+                print(
+                    "[CHAT] Respons kosong. "
+                    "Menjalankan auto follow-up."
+                )
+
+                client.activity = (
+                    "Menyusun laporan hasil pekerjaan..."
+                )
+
+                followup_prompt = (
+                    "Instruksi sebelumnya sudah selesai diproses. "
+                    "Sekarang buat jawaban final untuk pengguna "
+                    "berdasarkan seluruh hasil pekerjaan dan output "
+                    "tool pada session ini. "
+                    "Jelaskan hasil yang berhasil dilakukan, "
+                    "file yang dibuat atau diubah, serta lokasi file "
+                    "jika ada. "
+                    "Jangan mengulangi pekerjaan yang sudah selesai. "
+                    "Jangan menjalankan tool atau mengubah file lagi. "
+                    "Kirim laporan dalam teks biasa yang jelas."
+                )
+
+                followup_result = await client.prompt(followup_prompt)
+
                 answer = (
-                    "Agent menyelesaikan prompt, "
-                    "tetapi tidak mengirim teks jawaban."
+                    followup_result.strip()
+                    if isinstance(followup_result, str)
+                    else ""
+                )
+
+                if not answer:
+                    answer = "".join(response_buffer).strip()
+
+            # Jika masih kosong, jangan mengklaim pekerjaan
+            # berhasil dilaporkan.
+            if not answer:
+                answer = (
+                    "Agent telah menyelesaikan proses, tetapi "
+                    "belum memberikan laporan teks.\n\n"
+                    "Silakan periksa workspace repository "
+                    "untuk melihat hasil pekerjaannya."
+                )
+
+                print(
+                    "[CHAT] Agent tetap tidak mengirim "
+                    "jawaban setelah auto follow-up."
                 )
 
             parts = split_text(answer)
 
-            await safe_edit(
-                response_message,
-                parts[0]
-            )
+            try:
+                await safe_edit(
+                    response_message,
+                    markdown_to_html(parts[0]),
+                    parse_mode="HTML",
+                )
 
-            for part in parts[1:]:
-                await update.message.reply_text(part)
+                for part in parts[1:]:
+                    await update.message.reply_text(
+                        markdown_to_html(part),
+                        parse_mode="HTML",
+                    )
+            except BadRequest as format_error:
+                print("[HTML FORMAT FALLBACK]", repr(format_error))
+                await safe_edit(response_message, parts[0])
+
+                for part in parts[1:]:
+                    await update.message.reply_text(part)
 
             # Auto File Delivery.
             agent_info = manager.get_agent_info(user_id)
@@ -524,7 +811,8 @@ async def chat_message(
                         update,
                         context,
                         answer,
-                        workspace
+                        workspace,
+                        started_at
                     )
 
             completed = True
@@ -533,7 +821,7 @@ async def chat_message(
             await safe_edit(
                 status_message,
                 "✓ SANN404 AGENT\n\n"
-                "Pekerjaan berhasil diselesaikan."
+                "Pekerjaan selesai diproses."
             )
 
         except Exception as error:
