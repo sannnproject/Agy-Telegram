@@ -435,7 +435,7 @@ async def github_callback(update, context):
                 f"Workspace: {agent['workspace']}\n"
                 f"Session: {agent['session_id']}\n\n"
                 f"{clone_status}\n\n"
-                "Antigravity ACP berhasil dibuka di dalam "
+                "Antigravity Headless siap digunakan di dalam "
                 "repository tersebut.\n\n"
                 "Sekarang kamu bisa mengirim instruksi coding "
                 "langsung melalui Telegram."
