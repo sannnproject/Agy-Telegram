@@ -1,4 +1,4 @@
-# SANN404 AGENT
+# AGY TELEGRAM 
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/Rust-Edition%202021-E06D3B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
